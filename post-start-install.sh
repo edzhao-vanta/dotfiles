@@ -59,3 +59,13 @@ for skill in scoseg-kb scoseg-local-env; do
   (cd "$obsidian_dir" && just marketplace skills add ./skills --skill "$skill" --agent claude-code codex --global --copy --yes) \
     || echo "WARNING: failed to install skill $skill"
 done
+
+# Claude Code only: Codex keeps its own adapted copies of some of these in ~/.agents/skills.
+for skill in oncall-loop scoseg-bu-provision ship-it taste-pass trim-pr-description; do
+  (cd "$obsidian_dir" && just marketplace skills add ./skills --skill "$skill" --agent claude-code --global --copy --yes) \
+    || echo "WARNING: failed to install skill $skill"
+done
+
+if command -v rex >/dev/null 2>&1; then
+  rex skill setup || echo "WARNING: failed to set up the rex skill"
+fi
