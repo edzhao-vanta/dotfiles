@@ -35,6 +35,9 @@ for segment in .agents .claude .claude.json .codex .zsh_history .config/herdr/co
   fi
 done
 
+# Start Rex only after ~/.claude is linked to EFS, so restored Claude panes see their credentials.
+rex server start || echo "WARNING: failed to start the Rex server"
+
 
 # Clone the SCOSEG knowledge base next to obsidian. This runs on every start, so skip it if the clone already exists.
 kb_dir=/workspaces/sco-seg-knowledge-base
