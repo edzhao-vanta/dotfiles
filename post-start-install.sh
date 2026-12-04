@@ -35,6 +35,9 @@ for segment in .agents .claude .claude.json .codex .zsh_history .config/herdr/co
   fi
 done
 
+"$(dirname "$(readlink -f "$0")")/bin/start-codex-session-cleanup" \
+  || echo "WARNING: failed to start Codex session cleanup"
+
 # Start Rex only after ~/.claude is linked to EFS, so restored Claude panes see their credentials.
 rex server start || echo "WARNING: failed to start the Rex server"
 
