@@ -4,38 +4,47 @@ set -x
 # Refuse to run if EFS_MOUNT_POINT isn't set
 : "${EFS_MOUNT_POINT:?EFS_MOUNT_POINT must be set}"
 
-# All of these segments will be symlinked from the home directory to your EFS drive.
-for segment in .agents .claude .claude.json .codex .zsh_history; do
-  efs_path="$EFS_MOUNT_POINT/$segment"
-  home_path="$HOME/$segment"
-  mkdir -p "$(dirname "$efs_path")" "$(dirname "$home_path")"
-
-  if [ -e "$efs_path" ]; then
-    # EFS already has this segment — normal case: relink local to point at it.
-    if [ -e "$home_path" ] || [ -L "$home_path" ]; then
-      rm -rf "$home_path"
-    fi
-    ln -s "$efs_path" "$home_path" || true
-
-  elif [ -e "$home_path" ] && [ ! -L "$home_path" ]; then
-    # EFS is missing it, but we have a real local copy — seed EFS from it.
-    echo "NOTICE: $efs_path missing, restoring from local copy at $home_path"
-    if cp -a "$home_path" "$efs_path"; then
-      rm -rf "$home_path"
-      ln -s "$efs_path" "$home_path" || true
-    else
-      echo "ERROR: failed to copy $home_path to $efs_path — leaving local copy untouched, not linking"
-    fi
-
-  else
-    # EFS is missing it, and there's no usable local copy to restore from
-    # (either nothing exists locally, or it's just a dangling symlink).
-    echo "WARNING: $efs_path missing and no local copy to restore from at $home_path — skipping"
+# An unmounted mount point is just a local folder: linking into it would hide everything written there once EFS mounts.
+if mountpoint -q "$EFS_MOUNT_POINT"; then
+  # ~/.codex used to be linked to EFS whole. Make it a real local folder again before linking files inside it.
+  if [ -L "$HOME/.codex" ]; then
+    rm "$HOME/.codex"
   fi
-done
 
-"$(dirname "$(readlink -f "$0")")/bin/start-codex-session-cleanup" \
-  || echo "WARNING: failed to start Codex session cleanup"
+  # All of these segments will be symlinked from the home directory to your EFS drive.
+  # Codex shares only its login and settings: machines writing to one shared ~/.codex break each other's state.
+  for segment in .agents .claude .claude.json .codex/auth.json .codex/config.toml .codex/hooks.json .codex/rules \
+      .zsh_history .config/gh .config/pup .cursor .cursor-server; do
+    efs_path="$EFS_MOUNT_POINT/$segment"
+    home_path="$HOME/$segment"
+    mkdir -p "$(dirname "$efs_path")" "$(dirname "$home_path")"
+
+    if [ -e "$efs_path" ]; then
+      # EFS already has this segment — normal case: relink local to point at it.
+      if [ -e "$home_path" ] || [ -L "$home_path" ]; then
+        rm -rf "$home_path"
+      fi
+      ln -s "$efs_path" "$home_path" || true
+
+    elif [ -e "$home_path" ] && [ ! -L "$home_path" ]; then
+      # EFS is missing it, but we have a real local copy — seed EFS from it.
+      echo "NOTICE: $efs_path missing, restoring from local copy at $home_path"
+      if cp -a "$home_path" "$efs_path"; then
+        rm -rf "$home_path"
+        ln -s "$efs_path" "$home_path" || true
+      else
+        echo "ERROR: failed to copy $home_path to $efs_path — leaving local copy untouched, not linking"
+      fi
+
+    else
+      # EFS is missing it, and there's no usable local copy to restore from
+      # (either nothing exists locally, or it's just a dangling symlink).
+      echo "WARNING: $efs_path missing and no local copy to restore from at $home_path — skipping"
+    fi
+  done
+else
+  echo "WARNING: $EFS_MOUNT_POINT is not mounted — skipping EFS links"
+fi
 
 # Start Rex only after ~/.claude is linked to EFS, so restored Claude panes see their credentials.
 rex server start || echo "WARNING: failed to start the Rex server"
