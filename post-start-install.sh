@@ -5,8 +5,7 @@ set -x
 : "${EFS_MOUNT_POINT:?EFS_MOUNT_POINT must be set}"
 
 # All of these segments will be symlinked from the home directory to your EFS drive.
-# Herdr only links config.toml because its directory also holds sockets and logs.
-for segment in .agents .claude .claude.json .codex .zsh_history .config/herdr/config.toml; do
+for segment in .agents .claude .claude.json .codex .zsh_history; do
   efs_path="$EFS_MOUNT_POINT/$segment"
   home_path="$HOME/$segment"
   mkdir -p "$(dirname "$efs_path")" "$(dirname "$home_path")"
