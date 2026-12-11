@@ -12,7 +12,7 @@ if mountpoint -q "$EFS_MOUNT_POINT"; then
   fi
 
   # All of these segments will be symlinked from the home directory to your EFS drive.
-  # Codex shares only its login and settings: machines writing to one shared ~/.codex break each other's state.
+  # Session directories need a non-destructive merge and are handled separately.
   for segment in .agents .claude .claude.json .codex/auth.json .codex/config.toml .codex/hooks.json .codex/rules \
       .zsh_history .config/gh .config/pup .cursor .cursor-server; do
     efs_path="$EFS_MOUNT_POINT/$segment"
@@ -42,6 +42,7 @@ if mountpoint -q "$EFS_MOUNT_POINT"; then
       echo "WARNING: $efs_path missing and no local copy to restore from at $home_path — skipping"
     fi
   done
+  bash "$(dirname "$(readlink -f "$0")")/bin/setup-codex-sessions" || echo "WARNING: Codex session sharing deferred"
 else
   echo "WARNING: $EFS_MOUNT_POINT is not mounted — skipping EFS links"
 fi

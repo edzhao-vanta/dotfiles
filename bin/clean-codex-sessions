@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+home=${CODEX_HOME:-$HOME/.codex}
+root=${EFS_MOUNT_POINT:-/mnt/efs}
+shared=$root/.codex
+mountpoint -q "$root" || exit 0
+for name in sessions archived_sessions thread-writer-locks; do
+  [[ $home/$name -ef $shared/$name ]] || exit 0
+done
+
+exec >>"$home/session-cleanup.log" 2>&1
+exec 9>>"$shared/.session-cleanup.lock"
+flock -n 9 || exit 0
+stamp=$home/.last-session-cleanup
+now=$(date +%s)
+if [[ -f $stamp ]] && (( now - $(stat -c %Y "$stamp") < 86400 )); then
+  exit 0
+fi
+current=$(jq -er '.session_id | select(type == "string" and length > 0)')
+exec </dev/null
+
+sweep() {
+  local dir=$1 days=$2 action=$3 file id
+  find "$shared/$dir" -type f -name 'rollout-*.jsonl' -mmin "+$((days * 1440))" -print0 |
+    while IFS= read -r -d '' file; do
+      [[ $file =~ -([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl$ ]] || continue
+      id=${BASH_REMATCH[1]}
+      [[ $id != "$current" ]] || continue
+      flock -n "$shared/thread-writer-locks/$id.lock" true || continue
+      (( now - $(stat -c %Y "$file") > days * 86400 )) || continue
+      if [[ $action == archive ]]; then
+        codex archive "$id" || echo "Archive failed for $id"
+      else
+        codex delete --force "$id" || echo "Delete failed for $id"
+      fi
+    done
+}
+date -u
+sweep archived_sessions 30 delete
+sweep sessions 7 archive
+touch "$stamp"

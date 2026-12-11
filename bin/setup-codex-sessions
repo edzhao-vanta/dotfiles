@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+root=${EFS_MOUNT_POINT:?}
+mountpoint -q "$root" || exit 1
+shared=$root/.codex
+local_dir=$HOME/.codex
+mkdir -p "$shared" "$local_dir"
+exec 9>>"$shared/.session-cleanup.lock"
+flock -w 10 9
+
+hook=$shared/hooks.json
+if [[ ! -e $hook ]]; then
+  [[ ! -e $local_dir/hooks.json ]] || cp "$local_dir/hooks.json" "$hook"
+  [[ -e $hook ]] || echo '{}' > "$hook"
+fi
+if [[ ! -e $local_dir/hooks.json ]]; then
+  ln -s "$hook" "$local_dir/hooks.json"
+fi
+[[ $local_dir/hooks.json -ef $hook ]]
+tmp=$(mktemp "$shared/hooks.XXXXXX")
+trap 'rm -f "$tmp"' EXIT
+jq --arg cmd 'if [ -x "$HOME/dotfiles/bin/clean-codex-sessions" ]; then "$HOME/dotfiles/bin/clean-codex-sessions"; fi' '
+  .hooks.SessionStart |= ((. // []) | if any(.[].hooks[]?; .command == $cmd) then .
+  else . + [{matcher:"startup|resume", hooks:[{type:"command",command:$cmd,timeout:60}]}] end)
+' "$hook" > "$tmp"
+[[ -s $tmp ]]
+cmp -s "$tmp" "$hook" || mv "$tmp" "$hook"
+
+# Only switch storage before Codex opens its first writer on this instance.
+if [[ ! -L $local_dir/thread-writer-locks ]]; then
+  for lock in "$local_dir"/thread-writer-locks/*.lock; do
+    [[ ! -f $lock ]] || flock -n "$lock" true || {
+      echo "Close all Codex sessions before migrating local history." >&2
+      exit 1
+    }
+  done
+fi
+
+for name in thread-writer-locks archived_sessions sessions; do
+  src=$local_dir/$name
+  dest=$shared/$name
+  mkdir -p "$dest"
+  [[ $src -ef $dest ]] && continue
+  [[ ! -L $src ]]
+  if [[ -d $src ]]; then
+    if [[ $name != thread-writer-locks ]]; then
+      cp -an "$src/." "$dest/"
+      find "$src" -type f -print0 | while IFS= read -r -d '' file; do
+        cmp "$file" "$dest/${file#"$src"/}" || exit 1
+      done
+    fi
+    mv -T "$src" "$src.before-efs-$(date +%s)"
+  fi
+  ln -sT "$dest" "$src"
+done
